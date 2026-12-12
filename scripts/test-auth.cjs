@@ -1,0 +1,44 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+const { randomBytes } = require('node:crypto');
+const { NextRequest } = require('next/server');
+function load(file, overrides={}) {
+  const source = fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const js = ts.transpileModule(source, {compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
+  const exports = {};
+  new Function('require','exports',js)(name => overrides[name] || require(name), exports);
+  return exports;
+}
+(async()=>{
+  process.env.SESSION_SECRET = randomBytes(40).toString('hex');
+  process.env.BACKEND_API_URL = 'https://backend.example.test';
+  const auth = load('src/lib/auth.ts');
+  const token = await auth.createSessionToken('test-staff-access');
+  assert.equal(token.split('.').length, 5, 'session must be encrypted JWE');
+  assert.equal((await auth.verifySessionToken(token)).accessToken, 'test-staff-access');
+  assert.equal(await auth.verifySessionToken(token.slice(0,-8)+'tampered'), null);
+  const backend = load('src/lib/backend.ts', {'./auth':auth});
+  const anonymous = await backend.proxy(new NextRequest('https://ops.example.test/api/ops/posts'), '/api/admin-ops/posts/');
+  assert.equal(anonymous.status,401);
+  const request = new NextRequest('https://ops.example.test/api/ops/posts', {headers:{cookie:`${auth.SESSION_COOKIE_NAME}=${token}`}});
+  let forwarded;
+  global.fetch = async (url,options)=>{forwarded={url,options};return Response.json({count:1,results:[]});};
+  const result = await backend.proxy(request,'/api/admin-ops/posts/');
+  assert.equal(result.status,200);
+  assert.equal(forwarded.options.headers.Authorization,'Bearer test-staff-access');
+  assert.equal(forwarded.options.headers['X-Admin-Secret-Key'],undefined);
+  const hostile = new NextRequest('https://ops.example.test/api/ops/posts/1/action',{method:'POST',headers:{origin:'https://other.example.test',cookie:`${auth.SESSION_COOKIE_NAME}=${token}`},body:'{}'});
+  assert.equal((await backend.proxy(hostile,'/api/admin-ops/posts/1/action/','POST')).status,403);
+  const login = load('src/app/api/auth/login/route.ts', {'@/lib/auth':auth,'@/lib/backend':backend});
+  global.fetch = async()=>Response.json({access:'staff-secret-token',expires_in:3600});
+  const response = await login.POST(new Request('https://ops.example.test/api/auth/login',{method:'POST',headers:{origin:'https://ops.example.test','Content-Type':'application/json'},body:JSON.stringify({email:'staff@example.test',password:'test-only'})}));
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).access,undefined,'backend token must not reach browser JS');
+  assert.match(response.headers.get('set-cookie'),/HttpOnly/i);
+  assert.match(response.headers.get('set-cookie'),/SameSite=strict/i);
+  delete process.env.SESSION_SECRET;
+  await assert.rejects(()=>auth.createSessionToken('test'));
+  console.log('PASS: encrypted session, tamper rejection, auth proxy, CSRF origin, login cookie and fail-closed configuration');
+})().catch(error=>{console.error(error);process.exitCode=1;});

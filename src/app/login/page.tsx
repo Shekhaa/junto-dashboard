@@ -9,6 +9,7 @@ function LoginForm() {
   const searchParams = useSearchParams();
   const from = searchParams.get("from") || "/dashboard";
 
+  const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
@@ -23,13 +24,13 @@ function LoginForm() {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ password }),
+        body: JSON.stringify({ email, password }),
       });
 
       const data = await res.json();
 
       if (res.ok) {
-        window.location.href = from;
+        window.location.href = from.startsWith("/dashboard") && !from.startsWith("//") ? from : "/dashboard";
       } else {
         setError(data.error || "Incorrect operations password. Access denied.");
         setIsLoading(false);
@@ -61,9 +62,10 @@ function LoginForm() {
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="space-y-5">
+          <label className="block text-sm">Staff email<input type="email" required autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} className="mt-2 w-full rounded-xl bg-canvas border border-border-subtle p-3" /></label>
           <div>
             <label className="block text-xs font-medium text-gray-300 uppercase tracking-wider mb-2">
-              Operations Key
+              Staff password
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
@@ -73,7 +75,7 @@ function LoginForm() {
                 type={showPassword ? "text" : "password"}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="Enter DASHBOARD_PASSWORD..."
+                placeholder="Enter your staff account password"
                 required
                 autoFocus
                 className="w-full pl-10 pr-10 py-3 bg-canvas border border-border-subtle rounded-xl text-white placeholder-gray-500 text-sm focus:outline-none focus:ring-2 focus:ring-junto-indigo focus:border-transparent transition"
@@ -116,10 +118,10 @@ function LoginForm() {
 
         {/* Footer badge */}
         <div className="mt-8 pt-6 border-t border-border-subtle flex items-center justify-between text-xs text-gray-500 font-mono">
-          <span>SESSION: AES-256</span>
+          <span>STAFF ACCESS</span>
           <span className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-junto-green animate-pulse" />
-            API GATE ONLINE
+            AUTHORIZED ACCOUNTS ONLY
           </span>
         </div>
       </div>

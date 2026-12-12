@@ -1,40 +1,16 @@
 import { NextResponse } from "next/server";
 import { createSessionToken, SESSION_COOKIE_NAME } from "@/lib/auth";
-
+import { backendUrl, sameOrigin } from "@/lib/backend";
 export async function POST(request: Request) {
+  if (!sameOrigin(request)) return NextResponse.json({ error: "Invalid request origin." }, { status: 403 });
   try {
-    const body = await request.json();
-    const { password } = body;
-
-    const expectedPassword = process.env.DASHBOARD_PASSWORD || "junto-admin-2026";
-
-    if (!password || password.trim() !== expectedPassword.trim()) {
-      return NextResponse.json(
-        { error: "Incorrect operations password. Access denied." },
-        { status: 401 }
-      );
-    }
-
-    const token = await createSessionToken();
-
-    const response = NextResponse.json({
-      success: true,
-      message: "Authenticated successfully to Junto Operations.",
-    });
-
-    response.cookies.set({
-      name: SESSION_COOKIE_NAME,
-      value: token,
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production",
-      sameSite: "lax",
-      path: "/",
-      maxAge: 60 * 60 * 24 * 7, // 7 days
-    });
-
+    const { email, password } = await request.json();
+    const res = await fetch(`${backendUrl()}/api/admin-ops/login/`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ email, password }), cache: "no-store", signal: AbortSignal.timeout(12000) });
+    if (!res.ok) return NextResponse.json({ error: res.status === 429 ? "Too many attempts. Try again later." : "Staff sign-in failed." }, { status: res.status });
+    const data = await res.json();
+    if (typeof data.access !== "string") throw new Error("Invalid login response");
+    const response = NextResponse.json({ success: true });
+    response.cookies.set({ name: SESSION_COOKIE_NAME, value: await createSessionToken(data.access), httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "strict", path: "/", maxAge: 3600 });
     return response;
-  } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
-  }
+  } catch { return NextResponse.json({ error: "Sign-in unavailable. Check dashboard configuration and backend availability." }, { status: 502 }); }
 }
